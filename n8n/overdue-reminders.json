@@ -1,0 +1,90 @@
+{
+  "name": "LendLoop - Overdue reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Daily 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fetch overdue loans from the Convex HTTP endpoint, HMAC-signed.\n// CONVEX_SITE_URL is the Convex HTTP actions origin (https://<deployment>.convex.site).\n// The secret comes from the n8n environment, never from this JSON.\nconst crypto = require('crypto');\nconst secret = $env.AUTOMATION_SHARED_SECRET;\nconst base = $env.CONVEX_SITE_URL;\nif (!secret || !base) throw new Error('Set AUTOMATION_SHARED_SECRET and CONVEX_SITE_URL in n8n');\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = crypto.createHmac('sha256', secret).update(`${timestamp}.`).digest('hex');\nconst response = await fetch(`${base}/automation/overdue-loans`, {\n  headers: { 'x-lendloop-timestamp': timestamp, 'x-lendloop-signature': signature },\n});\nif (!response.ok) throw new Error(`Convex responded ${response.status}`);\nconst data = await response.json();\nreturn data.loans.map((loan) => ({ json: loan }));"
+      },
+      "id": "fetch",
+      "name": "Fetch overdue loans (signed)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock reminder + idempotent write-back to Convex.\n// One reminder per loan per day: the idempotencyKey comes from Convex and\n// the write-back endpoint deduplicates retries, so re-running this workflow\n// never sends or records a second reminder for the same day.\nconst crypto = require('crypto');\nconst secret = $env.AUTOMATION_SHARED_SECRET;\nconst base = $env.CONVEX_SITE_URL;\nconst loan = $json;\nconsole.log(`LendLoop reminder: \"${loan.toolName}\" was due ${loan.endDate} -> borrower ${loan.borrowerId}`);\nconst body = JSON.stringify({ requestId: loan.requestId, idempotencyKey: loan.idempotencyKey });\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');\nconst response = await fetch(`${base}/automation/reminder-sent`, {\n  method: 'POST',\n  headers: {\n    'content-type': 'application/json',\n    'x-lendloop-timestamp': timestamp,\n    'x-lendloop-signature': signature,\n  },\n  body,\n});\nif (!response.ok) throw new Error(`Write-back failed: ${response.status}`);\nconst result = await response.json();\nreturn [{ json: { ...loan, writeBack: result } }];"
+      },
+      "id": "remind",
+      "name": "Remind borrower + write back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Daily 09:00": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans (signed)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch overdue loans (signed)": {
+      "main": [
+        [
+          {
+            "node": "Remind borrower + write back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "notes": "Set this workflow's Error Workflow to 'LendLoop - Error handler' after import. Requires env AUTOMATION_SHARED_SECRET and CONVEX_SITE_URL."
+  }
+}

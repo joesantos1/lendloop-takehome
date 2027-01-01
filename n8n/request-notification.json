@@ -1,0 +1,111 @@
+{
+  "name": "LendLoop - Request notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-request-notification",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "id": "webhook",
+      "name": "Webhook (Convex)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ],
+      "webhookId": "lendloop-request-notification"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verify the HMAC-SHA256 signature Convex sent with this webhook.\n// The shared secret comes from the n8n environment (AUTOMATION_SHARED_SECRET),\n// never from this exported workflow JSON.\nconst crypto = require('crypto');\nconst secret = $env.AUTOMATION_SHARED_SECRET;\nif (!secret) throw new Error('AUTOMATION_SHARED_SECRET is not set in n8n');\nconst headers = $input.first().json.headers || {};\nconst timestamp = headers['x-lendloop-timestamp'];\nconst signature = headers['x-lendloop-signature'];\nconst body = $input.first().json.body || {};\nif (!timestamp || !signature) throw new Error('Missing signature headers');\nif (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {\n  throw new Error('Stale webhook timestamp');\n}\nconst expected = crypto\n  .createHmac('sha256', secret)\n  .update(`${timestamp}.${JSON.stringify(body)}`)\n  .digest('hex');\nconst valid =\n  expected.length === signature.length &&\n  crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));\nif (!valid) throw new Error('Invalid webhook signature');\nreturn [{ json: body }];"
+      },
+      "id": "verify",
+      "name": "Verify HMAC signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock notification: log instead of emailing, so the take-home needs no\n// mail credentials. In production, resolve notifyUserId to a contact via a\n// credentialed lookup and send through your email/Slack/Discord node here.\n// Only the minimal fields Convex sent are used; no contact details travel\n// in the webhook payload itself.\nconst { event, toolName, startDate, endDate, notifyUserId, idempotencyKey } = $json;\nconst message = `LendLoop: request ${event} for \"${toolName}\" (${startDate} to ${endDate}) -> notify user ${notifyUserId}`;\nconsole.log(message);\nreturn [{ json: { notified: true, event, idempotencyKey, message } }];"
+      },
+      "id": "notify",
+      "name": "Notify user (mock log)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, idempotencyKey: $json.idempotencyKey }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "respond",
+      "name": "Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook (Convex)": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC signature": {
+      "main": [
+        [
+          {
+            "node": "Notify user (mock log)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify user (mock log)": {
+      "main": [
+        [
+          {
+            "node": "Respond OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "notes": "Set this workflow's Error Workflow to 'LendLoop - Error handler' after import. Requires env AUTOMATION_SHARED_SECRET (same value as Convex)."
+  }
+}

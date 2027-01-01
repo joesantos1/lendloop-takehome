@@ -1,0 +1,48 @@
+{
+  "name": "LendLoop - Error handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "error-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Central error handler: failed automation runs land here instead of\n// failing silently. Mock = structured log; in production, post to Slack/\n// email/PagerDuty from this node.\nconst execution = $json.execution || {};\nconst workflow = $json.workflow || {};\nconsole.error(JSON.stringify({\n  level: 'error',\n  source: 'lendloop-automation',\n  workflow: workflow.name,\n  executionId: execution.id,\n  error: execution.error?.message,\n  lastNode: execution.lastNodeExecuted,\n}));\nreturn [{ json: { handled: true } }];"
+      },
+      "id": "log",
+      "name": "Log failure (mock alert)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Log failure (mock alert)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "notes": "Select this workflow as the Error Workflow in the other two LendLoop workflows' settings after import."
+  }
+}

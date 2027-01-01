@@ -1,0 +1,21 @@
+# Self-hosted n8n for local automation development.
+# Secrets are read from your shell/.env file, never committed:
+#   AUTOMATION_SHARED_SECRET  same value as in the Convex environment
+#   CONVEX_SITE_URL           https://<your-deployment>.convex.site
+services:
+  n8n:
+    image: n8nio/n8n:latest
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_HOST=localhost
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=http://localhost:5678/
+      - AUTOMATION_SHARED_SECRET=${AUTOMATION_SHARED_SECRET:?set AUTOMATION_SHARED_SECRET}
+      - CONVEX_SITE_URL=${CONVEX_SITE_URL:-}
+      # Code nodes use require('crypto') for HMAC verification.
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto
+    volumes:
+      - n8n_data:/home/node/.n8n
+volumes:
+  n8n_data:
